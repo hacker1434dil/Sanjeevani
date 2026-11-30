@@ -2,16 +2,25 @@ import express from "express";
 import cors from "cors";
 import "dotenv/config";
 import { GoogleGenAI } from "@google/genai";
+import fs from "node:fs";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import {
     detectEmergency,
     getEmergencyNotice,
     SUPPORTED_LANGUAGES
 } from "../shared/emergency.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(__dirname, "../dist");
+const indexHtmlPath = path.join(distDir, "index.html");
+
 const app = express();
 
 const allowedOrigins = new Set([
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:4173",
@@ -454,8 +463,11 @@ function healthPayload() {
     };
 }
 
-// Backend health checks (root and /api/health for Vite proxy)
-app.get("/", (req, res) => {
+// Backend health checks (root serves SPA for browser HTML requests, JSON for API checks)
+app.get("/", (req, res, next) => {
+    if (fs.existsSync(indexHtmlPath) && req.headers.accept?.includes("text/html")) {
+        return next();
+    }
     res.json(healthPayload());
 });
 
@@ -603,8 +615,14 @@ app.post("/api/analyze-symptoms", checkRateLimit, async (req, res) => {
     }
 });
 
+app.use(express.static(distDir));
+
 app.use((req, res) => {
     const isApiRequest = req.path.startsWith("/api/");
+    if (!isApiRequest && fs.existsSync(indexHtmlPath) && req.method === "GET" && req.headers.accept?.includes("text/html")) {
+        res.sendFile(indexHtmlPath);
+        return;
+    }
     res.status(404).json({
         success: false,
         code: "NOT_FOUND",
@@ -653,8 +671,8 @@ export {
 if (process.argv[1] &&
     (process.argv[1] === new URL(import.meta.url).pathname.replace(/\\/g, "/") ||
      process.argv[1].includes("server.js"))) {
-    const PORT = process.env.PORT || 5000;
-    app.listen(PORT, () => {
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, "0.0.0.0", () => {
         console.log(`Sanjeevani server running on port ${PORT} (mode=${isAiConfigured ? "gemini" : "demo"})`);
     });
 }
